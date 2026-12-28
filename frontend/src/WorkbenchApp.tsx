@@ -1228,7 +1228,7 @@ function LoginPage({
           </div>
         </div>
         <div className="wb-login-message">
-          <span>AFTER-SALES TRAINING</span>
+          <span>售后服务训练</span>
           <h1>
             每一次回答，
             <br />
@@ -1272,7 +1272,7 @@ function LoginPage({
             onSubmit();
           }}
         >
-          <span className="wb-login-kicker">EMPLOYEE SIGN IN</span>
+          <span className="wb-login-kicker">员工登录</span>
           <h2>登录训练账号</h2>
           <p>使用管理员发放的英文账号和初始密码登录。</p>
 
@@ -1572,7 +1572,7 @@ function HomeView({
             onClick={() => select(item)}
           >
             <span>
-              STAGE {String(page * 4 + i + 1).padStart(2, "0")}{" "}
+              第 {String(page * 4 + i + 1).padStart(2, "0")} 关{" "}
               <small>
                 {completed.includes(item.id) ? "★ 已通关" : item.difficulty}
               </small>
