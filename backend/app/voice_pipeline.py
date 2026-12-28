@@ -42,7 +42,7 @@ from .config import Settings
 from .database import Database
 from .cloud_qwen_tts import CloudQwenTTSService
 from .prompts import build_customer_prompt
-from .scenarios import SCENARIOS
+from .scenarios import role_scenario
 
 
 ROLE_GUARD_PATTERNS = [
@@ -223,7 +223,7 @@ class VoiceSessionManager:
         if stored:
             scenario_id = stored["scenario_id"]
             voice_id = stored.get("voice_id") or voice_id
-        scenario = SCENARIOS[scenario_id]
+        scenario = role_scenario(scenario_id, stored.get("variant") if stored else None, voice_id)
         customer_prompt = build_customer_prompt(scenario)
         opening = scenario["customer_opening"]
 

@@ -11,7 +11,7 @@ from openai import AsyncOpenAI
 from .config import Settings
 from .database import Database
 from .prompts import EVALUATION_PROMPT
-from .scenarios import SCENARIOS
+from .scenarios import role_scenario
 
 
 DIMENSION_LIMITS = {
@@ -20,14 +20,14 @@ DIMENSION_LIMITS = {
     "solution": 30,
     "empathy": 10,
     "compliance": 10,
-    "closure": 5,
+    "closure": 10,
 }
 
 ACTION_CUE = re.compile(
     r"建议|可以先|请您先|你先|您可以|您可以先|暂时|暂停|停用|停止添加|关闭自动|"
     r"调小|降低水量|减少水量|小水量|清理|清洗|开启烘干|延长烘干|等待|等.{0,6}干|"
     r"风干|更换拖布|换一块|先扫后拖|清扫|精细擦|慢拖|再拖|对比|称重|验证|"
-    r"升级|视频客服|人工跟进|联系售后|寄回"
+    r"升级|视频客服|人工跟进|联系售后|寄回|停机|断电|远离|停止|停下|检修|不要再|请勿|避免|暂停使用|转人工"
 )
 VERIFY_CUE = re.compile(
     r"风干|干纸巾|纸巾|对比|观察|验证|称重|分钟后|看.{0,8}(?:效果|印记|水渍|情况)|"
@@ -84,7 +84,7 @@ def normalize_report(data: dict[str, Any]) -> dict[str, Any]:
 
     next_practice = as_list("next_practice")
     if not next_practice:
-        next_practice = ["先确认地面材质和打蜡情况", "再核对出水量与清洁液", "最后说明验证方法和复联路径"]
+        next_practice = ["确认现象和已尝试的办法", "判断风险并说明下一步", "约定验证方法和复联路径"]
 
     return {
         "call_quality_score": total,
@@ -153,7 +153,7 @@ class ReportEvaluator:
         self.db = db
         self.config = config
         self._client = AsyncOpenAI(
-            api_key=config.deepseek_api_key,
+            api_key=config.deepseek_api_key or "not-configured",
             base_url=config.deepseek_base_url,
             timeout=90,
             max_retries=2,
@@ -166,10 +166,11 @@ class ReportEvaluator:
         turns = session["turns"]
         if len([turn for turn in turns if turn["role"] == "employee"]) == 0:
             report = self._empty_call_report()
+            report.update(unscored=True, grade="未计分")
             self.db.complete_report(session_id, report)
             return
 
-        scenario = SCENARIOS.get(session["scenario_id"], SCENARIOS["watermark-lin"])
+        scenario = role_scenario(session["scenario_id"], session.get("variant"), session["voice_id"])
         transcript = "\n".join(
             f"{'工程师' if turn['role'] == 'employee' else '顾客'}：{turn['text']}"
             for turn in turns
@@ -186,6 +187,8 @@ class ReportEvaluator:
             + transcript
         )
 
+        if session["mode"] == "focus":
+            user_prompt += "\n本次为专项短练。仅就追问、已有资料核实和风险识别提供反馈，不要求完成整通电话。"
         if not self.config.deepseek_api_key:
             report = self._error_report("服务端尚未配置评分模型，请联系管理员。")
             self.db.complete_report(session_id, report)
@@ -205,8 +208,16 @@ class ReportEvaluator:
             content = response.choices[0].message.content or "{}"
             content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
             parsed = json.loads(content)
+            dimensions = parsed.get("dimensions", {})
+            if not all(isinstance(dimensions.get(k), dict) and
+                       type(dimensions[k].get("score")) in (int, float) for k in DIMENSION_LIMITS):
+                raise ValueError("Incomplete evaluation")
             parsed = apply_observable_caps(parsed, employee_text)
             report = normalize_report(parsed)
+            report["rewrite"] = str(parsed.get("rewrite") or "")[:200]
+            report["evidence"] = [e for e in report["evidence"] if e["quote"].strip("“”") in employee_text]
+            if session["mode"] == "focus":
+                report.update(unscored=True, grade="专项反馈")
         except Exception:
             logger.exception("生成训练报告失败")
             report = self._error_report("本次报告暂时没有生成成功，可以点击“重新生成报告”。")

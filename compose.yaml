@@ -30,6 +30,7 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - trainer_data:/app/data
+      - ./secrets:/app/secrets:ro
     depends_on:
       - speech
 

@@ -1,11 +1,12 @@
 from __future__ import annotations
+from .field_cases import SOURCES, make_cases
 
 
 SCENARIOS = {
     "watermark-lin": {
         "id": "watermark-lin",
         "title": "客厅拖完有一层白雾",
-        "subtitle": "蜡面 · 清洁液 · 水印排查",
+        "subtitle": "客厅 · 拖地印迹排查",
         "category": "水渍水印",
         "customer_name": "林女士",
         "customer_initial": "林",
@@ -13,7 +14,7 @@ SCENARIOS = {
         "duration": "约 10 分钟",
         "device": "石头 P 系列 · 旋转拖布",
         "description": "刚装修完的客厅，拖完总出现白雾状印子。她担心昂贵的地砖受损，需要你通过电话找出真正原因。",
-        "tags": ["旋转拖布", "亮面瓷砖", "刚装修", "刚打蜡"],
+        "tags": ["旋转拖布", "亮面瓷砖", "刚装修", "客厅"],
         "public_situation": "刚使用石头 P 系列旋转拖布机型拖完客厅，地面出现一片白雾状印子。擦掉后重新拖仍会出现，因此怀疑机器出水有问题。",
         "persona": "刚完成装修，客厅是新铺的亮面瓷砖。担心昂贵地板受损，说话略着急；工程师认真倾听并给出有依据的步骤时愿意配合。",
         "hidden_facts": [
@@ -228,6 +229,8 @@ SCENARIOS = {
     },
 }
 
+SCENARIOS.update(make_cases())
+
 DEFAULT_SCENARIO_ID = "watermark-lin"
 
 VOICE_PROFILES = [
@@ -280,6 +283,7 @@ PUBLIC_SCENARIO_EXCLUDED = {
 
 def public_scenario(scenario_id: str = DEFAULT_SCENARIO_ID) -> dict:
     scenario = SCENARIOS[scenario_id]
+    scenario = {**scenario, "has_post": scenario_id in SOURCES}
     return {
         key: value
         for key, value in scenario.items()
@@ -289,3 +293,44 @@ def public_scenario(scenario_id: str = DEFAULT_SCENARIO_ID) -> dict:
 
 def list_public_scenarios() -> list[dict]:
     return [public_scenario(scenario_id) for scenario_id in SCENARIOS]
+
+
+# Stable profiles are stored by index so reopening an old report keeps the same name.
+ROLES = [
+    ("耐心型", "", "愿意配合，先说现象，等工程师问到再给细节。"),
+    ("赶时间", "我马上要出门了，想赶快弄清楚。", "希望一次只做一个必要步骤，遇到长篇说明会问还要多久。"),
+    ("质疑型", "这到底是什么原因？", "追问判断的依据，不接受没核实就下结论。"),
+    ("新手型", "这些设置我不太熟，麻烦说简单点。", "听到专业术语就请对方用白话解释。"),
+    ("焦虑型", "我有点担心，还能继续用吗？", "担心安全和损失。工程师承接顾虑并说明依据后逐步平静。"),
+    ("投诉型", "今天能给我一个明确的处理办法吗？", "要求给出跟进方案，不配合重复尝试。得到明确复联安排后愿意等待。"),
+]
+
+
+def role_scenario(scenario_id, variant, voice_id):
+    sc = SCENARIOS[scenario_id].copy()
+    if variant is None:
+        return sc
+    label, preface, behavior = ROLES[variant % len(ROLES)]
+    gender = voice_profile(voice_id)["gender"]
+    name = (sc["customer_initial"] if not variant else "杨郭郑徐程曹陶彭龚罗冯邓"[variant % 12]) + ("女士" if gender == "女" else "先生")
+    old = sc["customer_name"]
+    opening = sc["customer_opening"].replace(old, name)
+    if variant % len(ROLES):
+        problem = sc["title"].rstrip("。？！")
+        opening = preface + [f"我这边是{problem}。", f"{problem}，该怎么处理？",
+                              f"最近碰到个问题，{problem}。"][variant // len(ROLES) % 3]
+    sc.update(customer_name=name, customer_initial=name[0], ai_role=name, style=label,
+              customer_opening=opening,
+              persona=sc["persona"].replace(old, name) + " 本轮表达方式：" + behavior)
+    return sc
+
+
+def session_scenario(session):
+    result = public_scenario(session["scenario_id"])
+    role = role_scenario(session["scenario_id"], session.get("variant"), session.get("voice_id"))
+    for key in ("customer_initial", "customer_name", "ai_role", "style"):
+        if key in role:
+            result[key] = role[key]
+    if session.get("mode") == "exam" and session.get("status") != "completed":
+        result.update(tags=[], subtitle="随机挑战", description="", title="进阶盲题", category="挑战")
+    return result

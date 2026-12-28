@@ -86,6 +86,24 @@ class Database:
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
             }
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS practice_tasks (
+                    id INTEGER PRIMARY KEY, employee_id TEXT NOT NULL, scenario_id TEXT NOT NULL,
+                    assigned_at TEXT NOT NULL, target INTEGER NOT NULL, due TEXT NOT NULL,
+                    assigned_by TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_tasks_employee ON practice_tasks(employee_id);
+                CREATE TABLE IF NOT EXISTS coach_reviews (
+                    id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
+                    reviewer TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL
+                );
+            """)
+            if "variant" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN variant INTEGER")
+            if "mode" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'practice'")
+            if "requested_after" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN requested_after INTEGER")
             if "voice_id" not in columns:
                 conn.execute(
                     "ALTER TABLE sessions ADD COLUMN voice_id TEXT NOT NULL DEFAULT 'female-natural'"
@@ -110,6 +128,8 @@ class Database:
         voice_id: str = "female-natural",
         employee_id: str = "legacy",
         employee_name: str = "训练员工",
+        mode: str = "practice",
+        variant: int | None = None,
     ) -> None:
         now = utc_now()
         with self._lock, self._connect() as conn:
@@ -117,8 +137,8 @@ class Database:
                 """
                 INSERT INTO sessions
                     (id, scenario_id, voice_id, employee_id, employee_name,
-                     status, status_text, created_at)
-                VALUES (?, ?, ?, ?, ?, 'connecting', '正在接通顾客', ?)
+                     mode, variant, status, status_text, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'connecting', '正在接通顾客', ?)
                 """,
                 (
                     session_id,
@@ -126,6 +146,8 @@ class Database:
                     voice_id,
                     employee_id,
                     employee_name,
+                    mode,
+                    variant,
                     now,
                 ),
             )
@@ -208,6 +230,15 @@ class Database:
                 (session_id,),
             )
 
+    def request_post(self, session_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            return bool(conn.execute(
+                """UPDATE sessions SET requested_after = (SELECT MAX(id) FROM turns WHERE session_id=?)
+                   WHERE id=? AND status='active' AND requested_after IS NULL
+                   AND EXISTS (SELECT 1 FROM turns WHERE session_id=?)""",
+                (session_id, session_id, session_id)
+            ).rowcount)
+
     def get_turns(self, session_id: str) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
@@ -263,6 +294,8 @@ class Database:
                 return None
             result = dict(row)
             result["turns"] = self.get_turns(session_id)
+            result["reviews"] = [dict(r) for r in conn.execute(
+                "SELECT note,created_at FROM coach_reviews WHERE session_id=? ORDER BY id", (session_id,))]
             raw_report = result.pop("report_json", None)
             result["report"] = json.loads(raw_report) if raw_report else None
             return result
@@ -272,7 +305,7 @@ class Database:
     ) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             sql = """
-                SELECT id, scenario_id, status, created_at, ended_at,
+                SELECT id, scenario_id, mode, variant, voice_id, status, created_at, ended_at,
                        duration_seconds, report_json, employee_id, employee_name
                 FROM sessions
                 WHERE status IN ('completed', 'analyzing')
@@ -290,9 +323,16 @@ class Database:
             raw_report = item.pop("report_json", None)
             report = json.loads(raw_report) if raw_report else None
             item["score"] = (
-                report.get("call_quality_score") if isinstance(report, dict) else None
+                report.get("call_quality_score") if isinstance(report, dict)
+                and item["status"] == "completed" and not report.get("error")
+                and not report.get("unscored")
+                and not str(report.get("summary", "")).startswith("这次通话还没有形成工程师发言")
+                else None
             )
-            item["grade"] = report.get("grade") if isinstance(report, dict) else None
+            item["grade"] = (report.get("grade") if item["score"] is not None else
+                             "分析中" if item["status"] == "analyzing" else
+                             "待重试" if report and report.get("error") else "专项反馈" if item["mode"] == "focus" else "未计分")
+            item["maximum"] = sum(d.get("max", 0) for d in (report or {}).get("dimensions", {}).values())
             item["report"] = report
             result.append(item)
         return result
@@ -443,3 +483,54 @@ class Database:
                 """,
                 (employee_id, display_name),
             )
+
+    def next_variant(self, employee_id, scenario_id):
+        with self._lock, self._connect() as conn:
+            return conn.execute(
+                "SELECT count(*) FROM sessions WHERE employee_id=? AND scenario_id=? AND variant IS NOT NULL",
+                (employee_id, scenario_id)
+            ).fetchone()[0]
+
+    # Completed attempts, including guided and focus drills. Re-evaluation never adds a session.
+    _valid = """s.status='completed' AND s.report_json IS NOT NULL
+        AND COALESCE(json_extract(s.report_json,'$.error'),0)=0
+        AND json_type(s.report_json,'$.dimensions')='object'
+        AND EXISTS(SELECT 1 FROM turns t WHERE t.session_id=s.id AND t.role='employee')"""
+
+    def daily_counts(self):
+        with self._lock, self._connect() as conn:
+            return dict(conn.execute(f"""SELECT employee_id, count(*) FROM sessions s
+                WHERE {self._valid} AND date(s.ended_at,'+8 hours')=date('now','+8 hours')
+                GROUP BY employee_id"""))
+
+    def assign(self, employee_id, scenario_id, target, due, reviewer):
+        with self._lock, self._connect() as conn:
+            conn.execute("""INSERT INTO practice_tasks
+                (employee_id,scenario_id,assigned_at,target,due,assigned_by)
+                VALUES(?,?,?,?,?,?)""",(employee_id,scenario_id,utc_now(),target,due,reviewer))
+
+    def tasks(self, employee_id=None):
+        with self._lock, self._connect() as conn:
+            return [dict(row) for row in conn.execute(f"""
+                SELECT a.id,a.employee_id,a.scenario_id,a.due,a.target,
+                (SELECT count(*) FROM sessions s WHERE s.employee_id=a.employee_id
+                  AND s.scenario_id=a.scenario_id AND s.created_at>=a.assigned_at
+                  AND {self._valid}) AS done
+                FROM practice_tasks a WHERE (? IS NULL OR a.employee_id=?) ORDER BY a.id DESC
+            """, (employee_id, employee_id))]
+
+    def review(self, session_id, reviewer, note):
+        with self._lock, self._connect() as conn:
+            conn.execute("INSERT INTO coach_reviews(session_id,reviewer,note,created_at) VALUES(?,?,?,?)",
+                         (session_id, reviewer, note, utc_now()))
+
+    def cleared(self, employee_id):
+        """Keep earned levels even after a session leaves the history window."""
+        with self._lock, self._connect() as conn:
+            return [row[0] for row in conn.execute(f"""
+                SELECT DISTINCT scenario_id FROM sessions s
+                WHERE employee_id=? AND mode IN ('practice','exam')
+                AND {self._valid}
+                AND json_extract(report_json,'$.dimensions.closure.max')=10
+                AND json_extract(report_json,'$.call_quality_score')>=75
+            """, (employee_id,))]

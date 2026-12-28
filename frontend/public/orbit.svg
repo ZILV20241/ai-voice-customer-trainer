@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 490 350" fill="none">
+<defs>
+<linearGradient id="white" x2=".45" y2="1"><stop stop-color="white"/><stop offset=".47" stop-color="#f0f8ff"/><stop offset=".83" stop-color="#a4bcfe"/><stop offset="1" stop-color="#7771e8"/></linearGradient>
+<linearGradient id="blue" x2=".6" y2="1"><stop stop-color="#a0faff"/><stop offset=".4" stop-color="#5390ff"/><stop offset=".8" stop-color="#4430bf"/><stop offset="1" stop-color="#201580"/></linearGradient>
+<linearGradient id="black" x2=".15" y2=".93"><stop stop-color="#102055"/><stop offset=".5" stop-color="#0e123e"/><stop offset="1" stop-color="#353595"/></linearGradient>
+<linearGradient id="gold" x2=".5" y2="1"><stop stop-color="#ffffbf"/><stop offset=".55" stop-color="#ffde47"/><stop offset="1" stop-color="#ff982e"/></linearGradient>
+<radialGradient id="halo"><stop stop-color="#3edaff" stop-opacity=".9"/><stop offset="1" stop-color="#67baff" stop-opacity="0"/></radialGradient>
+<path id="star" d="M0-24Q2-24 10-10L23-7Q26-5 14 7L15 22Q13 24 0 16L-15 22Q-18 21-14 7L-25-5Q-25-8-9-10L-2-23Z" fill="url(#gold)" stroke="#fff0a6" stroke-width="2"/>
+<path id="spark" d="M0-10Q1-1 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10" fill="white"/>
+</defs>
+<ellipse cx="278" cy="188" rx="212" ry="192" fill="url(#halo)"/>
+<g stroke="#b6eaff" stroke-opacity=".4"><ellipse cx="285" cy="170" rx="169" ry="146" stroke-dasharray="4 10"/><ellipse cx="286" cy="180" rx="218" ry="78" transform="rotate(-27 286 180)"/></g>
+<use href="#spark" x="84" y="158"/><use href="#spark" x="144" y="39"/><use href="#spark" x="456" y="189"/><use href="#spark" x="155" y="271"/><use href="#spark" x="365" y="29"/>
+<g transform="rotate(-24 128 92)"><circle cx="128" cy="92" r="29" fill="url(#blue)"/><path d="M100 86C48 90 110 117 171 96Q183 89 157 86" stroke="#91e7ff" stroke-width="5"/></g>
+<path d="M14 353Q200 262 500 310V360Z" fill="#a0b5ff" opacity=".24"/>
+<ellipse cx="286" cy="326" rx="130" ry="19" fill="#37228c" opacity=".35"/>
+<ellipse cx="286" cy="322" rx="114" ry="15" stroke="#76f8ff" stroke-width="2"/>
+<ellipse cx="286" cy="322" rx="76" ry="9" fill="#77ecff" opacity=".4"/>
+<g transform="rotate(9 290 180)">
+<path d="M262 269L282 325L307 267" fill="#78fbff" opacity=".8"/>
+<rect x="240" y="238" width="92" height="46" rx="23" fill="url(#blue)"/>
+<rect x="228" y="254" width="40" height="44" rx="19" fill="url(#white)"/><rect x="302" y="254" width="40" height="44" rx="19" fill="url(#white)"/>
+<ellipse cx="286" cy="224" rx="65" ry="54" fill="url(#white)"/>
+<rect x="255" y="217" width="56" height="32" rx="16" fill="url(#black)"/>
+<path d="M271 232v4m6-9v14m6-17v19m6-14v10m6-8v5" stroke="#65faff" stroke-width="3.5" stroke-linecap="round"/>
+<ellipse cx="355" cy="222" rx="22" ry="41" transform="rotate(-29 355 222)" fill="url(#white)"/>
+<path d="M235 209Q211 229 185 204L187 181Q211 192 228 181" fill="url(#blue)"/>
+<ellipse cx="182" cy="187" rx="27" ry="35" transform="rotate(-35 182 187)" fill="url(#white)"/>
+<path d="M280 71V39" stroke="#c5f1ff" stroke-width="7"/><circle cx="280" cy="33" r="12" fill="url(#gold)"/>
+<rect x="178" y="49" width="210" height="162" rx="78" fill="url(#white)" stroke="#c5ebff" stroke-width="2"/>
+<path d="M185 156C162 15 390 8 388 140" stroke="url(#blue)" stroke-width="15"/>
+<rect x="167" y="110" width="37" height="60" rx="18" fill="url(#blue)"/>
+<rect x="192" y="82" width="166" height="111" rx="53" fill="url(#black)" stroke="#8c9eed" stroke-width="5"/>
+<path d="M215 111Q232 88 296 95" stroke="#b1eaff" stroke-opacity=".28" stroke-width="5" stroke-linecap="round"/>
+<path d="M227 141Q237 112 249 140M294 139Q306 112 318 139" stroke="#62faff" stroke-width="10" stroke-linecap="round"/>
+<path d="M261 154Q273 168 285 154" stroke="#8dfaff" stroke-width="5" stroke-linecap="round"/>
+<path d="M220 153h12m79-2h12" stroke="#f59ee8" stroke-width="5" stroke-linecap="round"/>
+<rect x="363" y="98" width="45" height="77" rx="22" fill="url(#blue)"/><rect x="375" y="106" width="33" height="60" rx="16" fill="url(#white)"/>
+<path d="M390 153Q387 195 326 187" stroke="#39378b" stroke-width="7"/><rect x="305" y="176" width="33" height="17" rx="9" fill="url(#blue)"/>
+</g>
+<use href="#star" transform="translate(122 174) rotate(-15) scale(1.24)"/><use href="#star" transform="translate(421 68) rotate(12) scale(.8)"/><use href="#star" transform="translate(407 245) rotate(15) scale(.62)"/>
+</svg>

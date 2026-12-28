@@ -6,7 +6,8 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from .field_cases import SOURCES, attach_post
 
 import httpx
 from aiortc import RTCSessionDescription
@@ -35,7 +36,7 @@ from .database import Database
 from .evaluator import ReportEvaluator
 from .scenarios import (
     DEFAULT_SCENARIO_ID,
-    SCENARIOS,
+    SCENARIOS, session_scenario,
     VOICE_PROFILES,
     list_public_scenarios,
     public_scenario,
@@ -137,6 +138,11 @@ def keep_task(task: asyncio.Task) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    import os
+    # On fresh installs only, honor an explicitly configured initial password.
+    if os.getenv("INITIAL_PASSWORD") and os.environ["INITIAL_PASSWORD"] != "ChangeMe123" and not db.list_employees(include_admin=True):
+        from .account_seed import seed_accounts
+        seed_accounts(db, None)
     logger.info("石头售后 AI 对练系统启动")
     yield
     await voice_sessions.shutdown()
@@ -152,6 +158,8 @@ app.add_middleware(
 
 
 class CreateSessionRequest(BaseModel):
+    rotate: bool = True
+    mode: Literal["guide", "focus", "practice", "exam"] = "practice"
     scenario_id: str = DEFAULT_SCENARIO_ID
     voice_id: str = "female-natural"
     employee_name: str = "训练员工"
@@ -326,7 +334,8 @@ async def overview(
 ) -> dict[str, Any]:
     employee = current_employee(request)
     history = db.list_sessions(limit=500, employee_id=employee["id"])
-    completed = [item for item in history if item["score"] is not None]
+    completed = [item for item in history if item["score"] is not None and item["maximum"] == 100 and item["mode"] != "guide"]
+    cleared = db.cleared(employee["id"])
     average = (
         round(sum(item["score"] for item in completed) / len(completed))
         if completed
@@ -335,6 +344,9 @@ async def overview(
     best = max((item["score"] for item in completed), default=None)
     return {
         "scenario": public_scenario(),
+        "cleared": cleared,
+        "daily": db.daily_counts().get(employee["id"], 0),
+        "tasks": db.tasks(employee["id"]),
         "scenarios": list_public_scenarios(),
         "voices": VOICE_PROFILES,
         "employee": {
@@ -344,12 +356,12 @@ async def overview(
             "role": employee["role"],
         },
         "stats": {
-            "total": len(history),
+            "total": len(completed),
             "average": average,
             "best": best,
         },
         "recent_sessions": [
-            {**item, "scenario": public_scenario(item["scenario_id"])}
+            {**item, "scenario": session_scenario(item)}
             for item in history[:5]
         ],
     }
@@ -394,11 +406,12 @@ def report_issue_points(report: dict[str, Any] | None) -> list[str]:
 async def admin_overview(request: Request) -> dict[str, Any]:
     require_admin(request)
     employees = db.list_employees(include_admin=False)
+    daily = db.daily_counts()
     employee_ids = {item["id"] for item in employees}
     sessions = [
         item
         for item in db.list_sessions(limit=2000)
-        if item.get("employee_id") in employee_ids
+        if item.get("employee_id") in employee_ids and item["score"] is not None and item["maximum"] == 100 and item["mode"] != "guide"
     ]
     scored_sessions = [item for item in sessions if item["score"] is not None]
     average = (
@@ -429,7 +442,7 @@ async def admin_overview(request: Request) -> dict[str, Any]:
         session_rows.append(
             {
                 **item,
-                "scenario": public_scenario(item["scenario_id"]),
+                "scenario": session_scenario(item),
                 "issues": issues,
             }
         )
@@ -463,6 +476,7 @@ async def admin_overview(request: Request) -> dict[str, Any]:
             "username": employee["username"],
             "display_name": employee["display_name"],
             "total": len(own),
+            "daily": daily.get(employee["id"], 0),
             "average": (
                 round(sum(item["score"] for item in own_scored) / len(own_scored))
                 if own_scored
@@ -492,6 +506,7 @@ async def admin_overview(request: Request) -> dict[str, Any]:
             ),
         },
         "employees": list(employee_stats.values()),
+        "tasks": db.tasks(),
         "weak_dimensions": [
             {
                 "key": key,
@@ -508,18 +523,28 @@ async def admin_overview(request: Request) -> dict[str, Any]:
 async def create_session(
     payload: CreateSessionRequest, request: Request, response: Response
 ) -> dict[str, Any]:
+    if payload.mode == "exam":
+        payload.scenario_id = secrets.choice([key for key, sc in SCENARIOS.items() if sc["difficulty"] == "进阶"])
+
     if payload.scenario_id not in SCENARIOS:
         raise HTTPException(status_code=404, detail="训练场景不存在")
     employee = current_employee(request)
     session_id = uuid.uuid4().hex
+    variant = db.next_variant(employee["id"], payload.scenario_id)
+    if payload.mode == "exam" or payload.rotate:
+        start = 0 if SCENARIOS[payload.scenario_id]["customer_name"].endswith("女士") else 2
+        payload.voice_id = VOICE_PROFILES[(start + (0,2,1,3)[variant % 4]) % 4]["id"]
     db.create_session(
         session_id,
         payload.scenario_id,
         voice_profile(payload.voice_id)["id"],
         employee["id"],
         employee["display_name"],
+        mode=payload.mode, variant=variant,
     )
-    return db.get_session(session_id) or {}
+    created = db.get_session(session_id) or {}
+    created["scenario"] = session_scenario(created)
+    return created
 
 
 @app.get("/api/sessions")
@@ -531,9 +556,21 @@ async def list_sessions(
         max(1, min(limit, 100)), employee_id=employee["id"]
     )
     return [
-        {**item, "scenario": public_scenario(item["scenario_id"])}
+        {**item, "scenario": session_scenario(item)}
         for item in items
     ]
+
+
+@app.post("/api/sessions/{session_id}/request-post")
+async def request_post(session_id: str, request: Request):
+    employee = current_employee(request)
+    session = db.get_session(session_id)
+    if not session or session["employee_id"] != employee["id"] or session["scenario_id"] not in SOURCES:
+        raise HTTPException(404, "此通话没有可用资料")
+    if session["status"] != "active" or not session["turns"]:
+        raise HTTPException(409, "请等顾客接通后再索取资料")
+    db.request_post(session_id)
+    return {"ok": True}
 
 
 @app.get("/api/sessions/{session_id}")
@@ -549,7 +586,9 @@ async def get_session(
         and employee["role"] != "admin"
     ):
         raise HTTPException(status_code=404, detail="训练记录不存在")
-    session["scenario"] = public_scenario(session["scenario_id"])
+    session["scenario"] = session_scenario(session)
+    response.headers["Cache-Control"] = "private, no-store"
+    attach_post(session, SCENARIOS[session["scenario_id"]])
     return session
 
 
@@ -716,6 +755,8 @@ async def finish_session(
     ):
         raise HTTPException(status_code=404, detail="训练记录不存在")
     duration = max(0, payload.duration_seconds)
+    if session["status"] in ("completed","analyzing"):
+        return session
     db.begin_analysis(session_id, duration)
     keep_task(asyncio.create_task(_finish_and_evaluate(session_id)))
     return db.get_session(session_id) or {}
@@ -732,11 +773,49 @@ async def retry_evaluation(session_id: str, request: Request) -> dict[str, Any]:
         and employee["role"] != "admin"
     ):
         raise HTTPException(status_code=404, detail="训练记录不存在")
+    if session["status"] != "completed" or not (session.get("report") or {}).get("error"):
+        raise HTTPException(409, "已生成的报告将保留，不能重复评分")
     if not session["turns"]:
         raise HTTPException(status_code=400, detail="本次通话没有可分析的内容")
     db.begin_analysis(session_id, session["duration_seconds"])
     keep_task(asyncio.create_task(evaluator.evaluate(session_id)))
     return {"status": "analyzing"}
+
+
+class TaskInput(BaseModel):
+    employee_id: str
+    scenario_id: str
+    target: int
+    due: str
+
+
+@app.post("/api/admin/tasks")
+async def assign_task(payload: TaskInput, request: Request):
+    admin = require_admin(request)
+    try:
+        date = datetime.strptime(payload.due, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(422, "请填写有效截止日期")
+    if (payload.scenario_id not in SCENARIOS or not 1 <= payload.target <= 60
+            or date < datetime.now(timezone(timedelta(hours=8))).date()
+            or payload.employee_id not in {e["id"] for e in db.list_employees()}):
+        raise HTTPException(422, "请检查员工、场景、次数和截止日期")
+    db.assign(payload.employee_id, payload.scenario_id, payload.target, date.isoformat(), admin["id"])
+    return {"tasks": db.tasks()}
+
+
+class ReviewInput(BaseModel):
+    note: str
+
+
+@app.post("/api/admin/review/{session_id}")
+async def review(session_id: str, payload: ReviewInput, request: Request):
+    admin = require_admin(request)
+    session = db.get_session(session_id)
+    if not session or session["status"] != "completed" or not 1 <= len(payload.note.strip()) <= 500:
+        raise HTTPException(422, "请为已完成的训练填写 1 到 500 字的复核意见")
+    db.review(session_id, admin["id"], payload.note.strip())
+    return {"ok": True}
 
 
 FRONTEND_DIST = settings.project_dir / "frontend" / "dist"

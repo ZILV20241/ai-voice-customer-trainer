@@ -33,7 +33,7 @@ def account_id(username: str) -> str:
 
 
 def seed_accounts(
-    db: Database, credential_csv: Path
+    db: Database, credential_csv: Path | None
 ) -> list[dict[str, str]]:
     """幂等创建管理员和员工账号；只输出本次新建账号的初始密码。"""
     roster = [("admin", "系统管理员", "admin")] + [
@@ -61,7 +61,7 @@ def seed_accounts(
                 }
             )
 
-    if created:
+    if created and credential_csv is not None:
         credential_csv.parent.mkdir(parents=True, exist_ok=True)
         with credential_csv.open("w", encoding="utf-8-sig", newline="") as file:
             writer = csv.DictWriter(

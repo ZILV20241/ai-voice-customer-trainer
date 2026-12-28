@@ -1,7 +1,26 @@
+import CallLog, { sentences, type Line } from "./CallLog";
 import {
-  Dialog,
-  Theme,
-} from "@radix-ui/themes";
+  Gamepad2,
+  Swords,
+  Crosshair,
+  Trophy,
+  GraduationCap,
+  Medal,
+  Star,
+  ChevronLeft,
+  AudioLines,
+  Video,
+  Image as Photo,
+  Zap,
+} from "lucide-react";
+type Mode = "guide" | "focus" | "practice" | "exam";
+const modes = [
+  ["guide", "新手教学", "跟随教练提示", GraduationCap],
+  ["focus", "专项特训", "专练关键追问", Crosshair],
+  ["practice", "实战闯关", "独立解决问题", Swords],
+  ["exam", "随机挑战", "进阶盲抽题", Trophy],
+] as const;
+import { Dialog, Theme } from "@radix-ui/themes";
 import {
   ArrowLeft,
   ArrowRight,
@@ -50,6 +69,9 @@ type View =
 type CallPhase = "connecting" | "active" | "ending";
 
 type Scenario = {
+  style?: string;
+  has_post?: boolean;
+  media_type?: string;
   id: string;
   title: string;
   subtitle: string;
@@ -81,16 +103,13 @@ type Employee = {
   must_change_password: boolean;
 };
 
-type Turn = {
-  id: number;
-  role: "employee" | "customer";
-  text: string;
-  created_at: string;
-};
+type Turn = Line;
 
 type Dimension = { score: number; max: number; reason: string };
 
 type Report = {
+  rewrite?: string;
+  unscored?: boolean;
   call_quality_score: number;
   grade: string;
   dimensions: Record<string, Dimension>;
@@ -106,6 +125,8 @@ type Report = {
 };
 
 type HistoryItem = {
+  maximum?: number;
+  mode?: Mode;
   id: string;
   scenario_id: string;
   status: string;
@@ -119,6 +140,7 @@ type HistoryItem = {
 };
 
 type AdminEmployee = {
+  daily: number;
   id: string;
   username: string;
   display_name: string;
@@ -136,6 +158,7 @@ type AdminSession = HistoryItem & {
 };
 
 type AdminOverview = {
+  tasks: Task[];
   team: {
     employee_count: number;
     trained_employee_count: number;
@@ -150,6 +173,8 @@ type AdminOverview = {
 };
 
 type Session = {
+  reviews?: { note: string; created_at: string }[];
+  mode?: Mode;
   id: string;
   scenario_id: string;
   voice_id: string;
@@ -163,7 +188,18 @@ type Session = {
   scenario?: Scenario;
 };
 
+type Task = {
+  id: number;
+  employee_id: string;
+  scenario_id: string;
+  due: string;
+  done: number;
+  target: number;
+};
 type Overview = {
+  daily?: number;
+  tasks?: Task[];
+  cleared?: string[];
   scenario: Scenario;
   scenarios: Scenario[];
   voices: VoiceProfile[];
@@ -300,19 +336,18 @@ export default function WorkbenchApp() {
   const [passwordError, setPasswordError] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
   const [view, setView] = useState<View>("home");
-  const [overview, setOverview] = useState<Overview>({
+  const emptyOverview: Overview = {
     scenario: EMPTY_SCENARIO,
     scenarios: [EMPTY_SCENARIO],
     voices: EMPTY_VOICES,
     employee: { id: "", username: "", name: "训练员工", role: "employee" },
     stats: { total: 0, average: null, best: null },
     recent_sessions: [],
-  });
+  };
+  const [overview, setOverview] = useState<Overview>(emptyOverview);
   const [overviewLoading, setOverviewLoading] = useState(true);
-  const [selectedScenarioId, setSelectedScenarioId] =
-    useState("watermark-lin");
-  const [selectedVoiceId, setSelectedVoiceId] =
-    useState("female-natural");
+  const [selectedScenarioId, setSelectedScenarioId] = useState("field-noise");
+  const [selectedVoiceId, setSelectedVoiceId] = useState("female-natural");
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [adminData, setAdminData] = useState<AdminOverview | null>(null);
@@ -323,7 +358,8 @@ export default function WorkbenchApp() {
   const [category, setCategory] = useState("全部");
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
-  const [activeScenario, setActiveScenario] = useState<Scenario>(EMPTY_SCENARIO);
+  const [activeScenario, setActiveScenario] =
+    useState<Scenario>(EMPTY_SCENARIO);
   const [activeVoice, setActiveVoice] = useState<VoiceProfile>(EMPTY_VOICES[0]);
   const [report, setReport] = useState<Report | null>(null);
   const [callPhase, setCallPhase] = useState<CallPhase>("connecting");
@@ -334,6 +370,19 @@ export default function WorkbenchApp() {
   const startedAtRef = useRef(0);
   const endingRef = useRef(false);
   const employeeName = employee?.display_name || "训练员工";
+
+  useEffect(() => {
+    if (!employee || view !== "home") return;
+    const refresh = () => {
+      if (!document.hidden) void loadOverview();
+    };
+    const id = window.setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [view, employee, selectedScenarioId, selectedVoiceId]);
 
   const selectedScenario =
     overview.scenarios.find((item) => item.id === selectedScenarioId) ||
@@ -363,7 +412,9 @@ export default function WorkbenchApp() {
   useEffect(() => {
     const bootstrap = async () => {
       try {
-        const session = await api<{ employee: Employee | null }>("/api/auth/me");
+        const session = await api<{ employee: Employee | null }>(
+          "/api/auth/me",
+        );
         setEmployee(session.employee);
         if (session.employee) await loadOverview();
       } catch {
@@ -400,12 +451,17 @@ export default function WorkbenchApp() {
   useEffect(() => {
     if (view !== "call" || !activeSessionId) return;
     let stopped = false;
+    let pending = false;
     const poll = async () => {
+      if (pending) return;
+      pending = true;
       try {
         const latest = await api<Session>(`/api/sessions/${activeSessionId}`);
         if (!stopped) setSession(latest);
       } catch {
         // 单次轮询失败不打断电话。
+      } finally {
+        pending = false;
       }
     };
     void poll();
@@ -453,7 +509,9 @@ export default function WorkbenchApp() {
   useEffect(() => {
     if (view === "call" && callPhase === "active") {
       const timer = window.setInterval(() => {
-        setElapsed(Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000)));
+        setElapsed(
+          Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000)),
+        );
       }, 500);
       return () => window.clearInterval(timer);
     }
@@ -479,7 +537,9 @@ export default function WorkbenchApp() {
         setAccountDialogOpen(true);
       }
     } catch (reason) {
-      setLoginError(reason instanceof Error ? reason.message : "登录失败，请重试");
+      setLoginError(
+        reason instanceof Error ? reason.message : "登录失败，请重试",
+      );
     } finally {
       setLoggingIn(false);
     }
@@ -523,6 +583,10 @@ export default function WorkbenchApp() {
       await api("/api/auth/logout", { method: "POST" });
     } finally {
       setEmployee(null);
+      setAdminData(null);
+      setHistory([]);
+      setOverview(emptyOverview);
+      setSelectedScenarioId("field-noise");
       setAccountDialogOpen(false);
       setView("home");
       setSession(null);
@@ -539,6 +603,8 @@ export default function WorkbenchApp() {
   const startTraining = async (
     scenarioId = selectedScenarioId,
     voiceId = selectedVoiceId,
+    mode: Mode = "practice",
+    rotate = true,
   ) => {
     if (starting) return;
     setStarting(true);
@@ -554,19 +620,25 @@ export default function WorkbenchApp() {
         body: JSON.stringify({
           scenario_id: scenario.id,
           voice_id: voice.id,
+          mode,
+          rotate,
         }),
       });
       endingRef.current = false;
       setActiveSessionId(created.id);
       setSession(created);
-      setActiveScenario(scenario);
-      setActiveVoice(voice);
+      setActiveScenario(created.scenario || scenario);
+      setActiveVoice(
+        overview.voices.find((v) => v.id === created.voice_id) || voice,
+      );
       setReport(null);
       setElapsed(0);
       setCallPhase("connecting");
       setView("call");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "暂时无法创建训练通话");
+      setError(
+        reason instanceof Error ? reason.message : "暂时无法创建训练通话",
+      );
     } finally {
       setStarting(false);
     }
@@ -615,9 +687,14 @@ export default function WorkbenchApp() {
       setSession(item);
       setReport(item.report);
       setActiveScenario(item.scenario || EMPTY_SCENARIO);
+      setActiveVoice(
+        overview.voices.find((v) => v.id === item.voice_id) || EMPTY_VOICES[0],
+      );
       setView("report");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "无法打开这次训练记录");
+      setError(
+        reason instanceof Error ? reason.message : "无法打开这次训练记录",
+      );
       setView("history");
     }
   };
@@ -630,7 +707,10 @@ export default function WorkbenchApp() {
   };
 
   const categories = useMemo(
-    () => ["全部", ...Array.from(new Set(overview.scenarios.map((item) => item.category)))],
+    () => [
+      "全部",
+      ...Array.from(new Set(overview.scenarios.map((item) => item.category))),
+    ],
     [overview.scenarios],
   );
 
@@ -640,7 +720,13 @@ export default function WorkbenchApp() {
       if (difficulty !== "全部" && item.difficulty !== difficulty) return false;
       if (category !== "全部" && item.category !== category) return false;
       if (!keyword) return true;
-      return [item.title, item.subtitle, item.customer_name, item.device, ...item.tags]
+      return [
+        item.title,
+        item.subtitle,
+        item.customer_name,
+        item.device,
+        ...item.tags,
+      ]
         .join(" ")
         .toLowerCase()
         .includes(keyword);
@@ -648,7 +734,7 @@ export default function WorkbenchApp() {
   }, [overview.scenarios, difficulty, category, searchText]);
 
   const navItems: { id: View; label: string; icon: React.ReactNode }[] = [
-    { id: "home", label: "开始训练", icon: <PhoneCall size={19} /> },
+    { id: "home", label: "训练大厅", icon: <Gamepad2 size={19} /> },
     { id: "library", label: "场景库", icon: <LayoutGrid size={19} /> },
     { id: "history", label: "训练记录", icon: <History size={19} /> },
     ...(employee?.role === "admin"
@@ -662,11 +748,17 @@ export default function WorkbenchApp() {
       : []),
   ];
 
-  const pageMeta: Record<Exclude<View, "call">, { title: string; caption: string }> = {
-    home: { title: "训练工作台", caption: "选择场景，像真实外呼一样开始练习" },
+  const pageMeta: Record<
+    Exclude<View, "call">,
+    { title: string; caption: string }
+  > = {
+    home: { title: "训练大厅", caption: "选择关卡，开始语音对练" },
     library: { title: "场景库", caption: "不同顾客、不同故障现象和不同难度" },
     history: { title: "训练记录", caption: "复盘每一通电话，持续看见进步" },
-    admin: { title: "团队复盘", caption: "查看每位员工的训练进度、成绩和具体问题点" },
+    admin: {
+      title: "团队复盘",
+      caption: "查看每位员工的训练进度、成绩和具体问题点",
+    },
     analyzing: { title: "分析中", caption: "教练正在核对这通电话" },
     report: { title: "训练报告", caption: "评分、原话证据和下一次练习重点" },
   };
@@ -687,7 +779,12 @@ export default function WorkbenchApp() {
 
   if (!employee) {
     return (
-      <Theme accentColor="red" grayColor="gray" radius="large" scaling="100%">
+      <Theme
+        accentColor="violet"
+        grayColor="gray"
+        radius="large"
+        scaling="100%"
+      >
         <LoginPage
           username={loginUsername}
           password={loginPassword}
@@ -702,11 +799,15 @@ export default function WorkbenchApp() {
   }
 
   return (
-    <Theme accentColor="red" grayColor="gray" radius="large" scaling="100%">
+    <Theme accentColor="violet" grayColor="gray" radius="large" scaling="100%">
       <div className={`wb-shell ${view === "call" ? "is-call" : ""}`}>
         {view !== "call" && (
           <aside className="wb-sidebar">
-            <button className="wb-brand" onClick={goHome} aria-label="返回训练工作台">
+            <button
+              className="wb-brand"
+              onClick={goHome}
+              aria-label="返回训练工作台"
+            >
               <span className="wb-brand-mark">
                 <span />
                 <span />
@@ -714,7 +815,7 @@ export default function WorkbenchApp() {
               </span>
               <span>
                 <strong>石头售后</strong>
-                <small>工程训练中心</small>
+                <small>AI 对练中心</small>
               </span>
             </button>
 
@@ -728,9 +829,11 @@ export default function WorkbenchApp() {
                 return (
                   <button
                     key={item.id}
+                    aria-label={item.label}
                     className={active ? "active" : ""}
                     onClick={() => {
-                      if (item.id === "history" && !activeSessionId) setView("history");
+                      if (item.id === "history" && !activeSessionId)
+                        setView("history");
                       else setView(item.id);
                       setError("");
                     }}
@@ -783,7 +886,7 @@ export default function WorkbenchApp() {
               <div className="wb-top-actions">
                 <span className="wb-live-pill">
                   <i />
-                  语音服务在线
+                  麦克风 · 接通时授权
                 </span>
                 {view !== "home" && (
                   <button className="wb-top-button" onClick={goHome}>
@@ -812,7 +915,9 @@ export default function WorkbenchApp() {
               scenario={selectedScenario}
               selectedVoice={selectedVoice}
               onSelectVoice={setSelectedVoiceId}
-              onStart={() => void startTraining()}
+              onStart={(mode, rotate) =>
+                void startTraining(undefined, undefined, mode, rotate)
+              }
               starting={starting}
               onLibrary={() => setView("library")}
               onHistory={() => setView("history")}
@@ -855,6 +960,13 @@ export default function WorkbenchApp() {
             />
           )}
 
+          {view === "admin" && employee.role === "admin" && adminData && (
+            <Manager
+              key={adminData.tasks.length}
+              data={adminData}
+              pool={overview.scenarios}
+            />
+          )}
           {view === "admin" && employee.role === "admin" && (
             <AdminView
               data={adminData}
@@ -869,12 +981,60 @@ export default function WorkbenchApp() {
           {view === "analyzing" && (
             <AnalysisView
               step={analysisStep}
-              title={session?.status === "completed" ? "正在打开训练报告" : "正在整理你的训练报告"}
+              title={
+                session?.status === "completed"
+                  ? "正在打开训练报告"
+                  : "正在整理你的训练报告"
+              }
             />
           )}
 
           {view === "report" && report && (
             <div className="wb-report-host">
+              <div className="round-tools">
+                <strong>
+                  今日 {overview.daily || 0} / 60　·　
+                  {activeScenario.style || "顾客"}　
+                  {activeScenario.customer_name}
+                </strong>
+                <button
+                  disabled={starting}
+                  onClick={() =>
+                    void startTraining(activeScenario.id, undefined, "focus")
+                  }
+                >
+                  换角色练追问
+                </button>
+                <button
+                  disabled={starting}
+                  onClick={() => {
+                    const cases = overview.scenarios.filter(
+                      (sc) => sc.id !== activeScenario.id && sc.has_post,
+                    );
+                    const fresh = cases.filter(
+                      (sc) => !overview.cleared?.includes(sc.id),
+                    );
+                    const picks = fresh.length ? fresh : cases;
+                    const next =
+                      picks[Math.floor(Math.random() * picks.length)];
+                    if (next)
+                      void startTraining(
+                        next.id,
+                        undefined,
+                        session?.mode === "focus" ? "focus" : "practice",
+                      );
+                    else goHome();
+                  }}
+                >
+                  下一关 →
+                </button>
+                {session?.reviews?.map((r, i) => (
+                  <p key={i}>主管复核 · {r.note}</p>
+                ))}
+                {employee.role === "admin" && session && (
+                  <Review id={session.id} />
+                )}
+              </div>
               <ReportView
                 report={report}
                 duration={session?.duration_seconds || elapsed}
@@ -883,7 +1043,13 @@ export default function WorkbenchApp() {
                 employeeName={session?.employee_name}
                 onHome={goHome}
                 onHistory={() => setView("history")}
-                onAgain={() => void startTraining(activeScenario.id, activeVoice.id)}
+                onAgain={() =>
+                  void startTraining(
+                    activeScenario.id,
+                    activeVoice.id,
+                    session?.mode === "exam" ? "practice" : session?.mode,
+                  )
+                }
                 onRetry={() => void retryReport()}
               />
             </div>
@@ -893,8 +1059,34 @@ export default function WorkbenchApp() {
         {view === "call" && activeSessionId && (
           <OfficialVoiceCall
             sessionId={activeSessionId}
-            customerName={activeScenario.customer_name}
-            scenarioTitle={activeScenario.title}
+            turns={session?.turns}
+            ask={
+              activeScenario.has_post
+                ? async () => {
+                    await api(`/api/sessions/${activeSessionId}/request-post`, {
+                      method: "POST",
+                    });
+                  }
+                : undefined
+            }
+            tip={
+              session?.mode === "guide"
+                ? "教练提示 · 回应顾虑，核实现象与已做操作，再说明下一步和复联方式。"
+                : session?.mode === "focus"
+                  ? "专项特训 · 只练追问。核实现场、风险与已有资料后即可结束，不计入综合成绩。"
+                  : undefined
+            }
+            customerName={
+              activeScenario.customer_name +
+              (activeScenario.style && session?.mode !== "exam"
+                ? " · " + activeScenario.style
+                : "")
+            }
+            scenarioTitle={
+              session?.mode === "exam"
+                ? "随机挑战 · 独立判断"
+                : activeScenario.title
+            }
             voice={activeVoice}
             elapsed={formatDuration(elapsed)}
             statusText={
@@ -926,7 +1118,9 @@ export default function WorkbenchApp() {
         >
           <Dialog.Content maxWidth="420px" className="wb-name-dialog">
             <Dialog.Title>
-              {employee.must_change_password ? "首次登录请修改密码" : "账号与安全"}
+              {employee.must_change_password
+                ? "首次登录请修改密码"
+                : "账号与安全"}
             </Dialog.Title>
             <Dialog.Description size="2">
               {employee.must_change_password
@@ -983,7 +1177,9 @@ export default function WorkbenchApp() {
                 退出登录
               </button>
               {!employee.must_change_password && (
-                <button onClick={() => setAccountDialogOpen(false)}>取消</button>
+                <button onClick={() => setAccountDialogOpen(false)}>
+                  取消
+                </button>
               )}
               <button
                 className="primary"
@@ -1063,7 +1259,9 @@ function LoginPage({
             </span>
           </div>
         </div>
-        <small className="wb-login-copyright">内部培训系统 · 仅限公司局域网使用</small>
+        <small className="wb-login-copyright">
+          内部培训系统 · 仅供授权员工使用
+        </small>
       </section>
 
       <section className="wb-login-panel">
@@ -1164,228 +1362,239 @@ function HomeView({
   scenario: Scenario;
   selectedVoice: VoiceProfile;
   onSelectVoice: (id: string) => void;
-  onStart: () => void;
+  onStart: (mode: Mode, rotate: boolean) => void;
   starting: boolean;
   onLibrary: () => void;
   onHistory: () => void;
   onSelectScenario: (id: string) => void;
   onOpenReport: (id: string) => void;
 }) {
-  const latest = overview.recent_sessions[0];
+  const [rotate, setRotate] = useState(true);
+  const [mode, setMode] = useState<Mode>("practice");
+  const [page, setPage] = useState(0);
+  const pool = [...overview.scenarios].sort(
+    (a, b) => Number(!!b.has_post) - Number(!!a.has_post),
+  );
+  const today = overview.daily || 0;
+  const completed = overview.cleared || [];
+  const level = 1 + Math.floor(completed.length / 4);
+  const index = pool.findIndex((item) => item.id === scenario.id);
+  const exam = mode === "exam";
+  const recent = overview.recent_sessions.find((i) => i.status === "completed");
+  const select = (item: Scenario) => {
+    onSelectScenario(item.id);
+    if (exam) setMode("practice");
+    if (
+      item.customer_name.endsWith("女士") !==
+      (selectedVoice.gender === "女")
+    ) {
+      onSelectVoice(
+        item.customer_name.endsWith("女士") ? "female-natural" : "male-calm",
+      );
+    }
+  };
+  useEffect(() => {
+    setPage(Math.max(0, Math.floor(index / 4)));
+  }, [index]);
   return (
-    <main className="wb-page wb-home">
-      <section className="wb-welcome">
+    <main className="wb-page quest">
+      <div className="quest-greeting">
         <div>
-          <span className="wb-kicker">
-            <Sparkles size={14} />
-            工程师训练工作台
+          <h2>欢迎回来，{employeeName}</h2>
+          <p>实战或挑战获得 75 分即可通关，每攻克 4 个不同场景升一级。</p>
+        </div>
+        <div className="xp" title="北京时间零点更新，同题重练也计数">
+          <Medal />
+          <b>LV. {level}</b>今日训练
+          <span>
+            <i style={{ width: Math.min(100, (today / 60) * 100) + "%" }} />
           </span>
-          <h2>
-            {employeeName}，
-            <br />
-            今天再练一通真实售后电话。
-          </h2>
+          <strong>{today} / 60</strong>
+        </div>
+      </div>
+      {overview.tasks
+        ?.filter((t) => t.done < t.target)
+        .map((t) => (
+          <button
+            className="q-panel last-round"
+            key={t.id}
+            onClick={() => {
+              const item = pool.find((p) => p.id === t.scenario_id);
+              if (item) select(item);
+            }}
+          >
+            主管补训 · {pool.find((p) => p.id === t.scenario_id)?.title}　
+            {t.done}/{t.target} 次　{t.due} 截止 <strong>选中关卡 ›</strong>
+          </button>
+        ))}
+      <div className="quest-top">
+        <article className="mission">
+          <div className="mission-id">
+            <Star size={15} fill="currentColor" />{" "}
+            {exam ? "隐藏关卡" : "关卡 " + String(index + 1).padStart(2, "0")}
+            　·　{exam ? "进阶" : scenario.difficulty}
+          </div>
+          <h2>{exam ? "随机挑战" : scenario.title}</h2>
           <p>
-            系统自动保存个人训练记录。这里只保留对练需要的内容：场景、顾客声音、实时通话和复盘报告。
+            {exam
+              ? "系统随机分配一道进阶题和顾客声音，全程不提供提示。"
+              : scenario.description}
           </p>
-        </div>
-        <div className="wb-stats">
-          <article>
-            <small>已完成训练</small>
-            <strong>{loading ? "…" : overview.stats.total}</strong>
-            <span>次模拟外呼</span>
-          </article>
-          <article>
-            <small>平均得分</small>
-            <strong>{loading ? "…" : overview.stats.average ?? "—"}</strong>
-            <span>六维综合评分</span>
-          </article>
-          <article>
-            <small>个人最高</small>
-            <strong>{loading ? "…" : overview.stats.best ?? "—"}</strong>
-            <span>历史最佳表现</span>
-          </article>
-        </div>
-      </section>
-
-      <section className="wb-home-grid">
-        <article className="wb-practice-card">
-          <div className="wb-card-topline">
-            <span className="wb-soft-badge">
-              <Sparkles size={13} />
-              今日推荐场景
+          <div className="badges">
+            {!exam && scenario.has_post && (
+              <span>
+                {scenario.media_type === "视频" ? <Video /> : <Photo />} 小红书
+                {scenario.media_type}
+              </span>
+            )}
+            {!exam && <span>{scenario.device}</span>}
+            <span>
+              <Clock3 />
+              {mode === "focus"
+                ? "约 3 分钟"
+                : exam
+                  ? "约 10 分钟"
+                  : scenario.duration}
             </span>
-            <div>
-              <span>{scenario.difficulty}</span>
-              <span>{scenario.duration}</span>
-            </div>
           </div>
-
-          <div className="wb-scenario-title">
-            <span className={`wb-avatar tone-${scenarioColor(scenario.id)}`}>
-              {scenario.customer_initial}
-            </span>
-            <div>
-              <small>
-                AI 顾客 {scenario.customer_name} · {scenario.device}
-              </small>
-              <h3>{scenario.title}</h3>
-              <p>{scenario.subtitle}</p>
-            </div>
-          </div>
-
-          <p className="wb-scenario-copy">{scenario.description}</p>
-          <div className="wb-tags">
-            {scenario.tags.map((tag) => (
-              <span key={tag}>{tag}</span>
+          <button
+            className="play"
+            disabled={loading || starting || !pool.length}
+            onClick={() => onStart(mode, rotate)}
+          >
+            <Headphones size={20} />
+            {starting
+              ? "正在接通…"
+              : "开始" + modes.find((m) => m[0] === mode)?.[1]}
+            <ArrowRight size={18} />
+          </button>
+        </article>
+        <article className="q-panel voice">
+          <h3>
+            <AudioLines />
+            顾客角色
+            <button
+              className="auto"
+              disabled={exam}
+              aria-pressed={rotate || exam}
+              onClick={() => setRotate(!rotate)}
+            >
+              自动轮换 {rotate || exam ? "开" : "关"}
+            </button>
+          </h3>
+          <p>
+            {exam
+              ? "挑战开始时，系统将自动匹配音色。"
+              : rotate
+                ? "复练时切换顾客性格、问法与音色。也可手动选声。"
+                : selectedVoice.label + " · " + selectedVoice.description}
+          </p>
+          <div className="q-voices">
+            {overview.voices.map((voice, i) => (
+              <button
+                key={voice.id}
+                disabled={exam}
+                aria-pressed={!exam && !rotate && selectedVoice.id === voice.id}
+                onClick={() => {
+                  setRotate(false);
+                  onSelectVoice(voice.id);
+                }}
+              >
+                <img src={"/voice" + i + ".svg"} alt="" />
+                {voice.label}
+                {!exam && !rotate && selectedVoice.id === voice.id && (
+                  <Check size={14} />
+                )}
+              </button>
             ))}
           </div>
-
-          <div className="wb-role-pair">
-            <div>
-              <span className="employee">
-                <Headphones size={19} />
-              </span>
-              <p>
-                <small>你的身份</small>
-                <strong>{scenario.your_role}</strong>
-              </p>
-            </div>
-            <span className="line">
-              <i />
-              <MessageCircleMore size={16} />
-              <i />
-            </span>
-            <div>
-              <span className="customer">
-                <UserRound size={19} />
-              </span>
-              <p>
-                <small>AI 扮演</small>
-                <strong>{scenario.customer_name}</strong>
-              </p>
-            </div>
+          <div className="q-note">
+            <Zap size={17} />
+            {exam
+              ? "只展示顾客口述问题，先听再判断。"
+              : scenario.has_post
+                ? "通话中说「可以发一下照片或视频吗？」顾客会在对话栏分享原帖。"
+                : "先确认使用环境与问题现象，再给出建议。"}
           </div>
         </article>
-
-        <aside className="wb-call-launcher">
-          <div className="wb-launcher-head">
-            <span className="wb-online-dot" />
+      </div>
+      <div className="q-heading">
+        <h2>训练模式</h2>
+        <button onClick={onHistory}>
+          训练记录 <ChevronRight />
+        </button>
+      </div>
+      <div className="four">
+        {modes.map(([id, title, caption, Icon]) => (
+          <button
+            key={id}
+            className="q-panel q-mode"
+            onClick={() => setMode(id)}
+            aria-pressed={mode === id}
+          >
+            <i>
+              <Icon />
+            </i>
             <div>
-              <small>顾客角色已就绪</small>
-              <h3>选一个声音，直接外呼</h3>
+              <strong>{title}</strong>
+              <small>{caption}</small>
             </div>
-          </div>
-          <p>四个音色均来自阿里云百炼，选择后会真正用于本次通话。</p>
-
-          <div className="wb-voice-list">
-            {overview.voices.map((voice) => {
-              const selected = selectedVoice.id === voice.id;
-              return (
-                <button
-                  key={voice.id}
-                  className={selected ? "selected" : ""}
-                  onClick={() => onSelectVoice(voice.id)}
-                  title={voice.description}
-                >
-                  <span>{voice.gender}</span>
-                  <div>
-                    <strong>{voice.label}</strong>
-                    <small>{voice.description}</small>
-                  </div>
-                  {selected && <Check size={16} />}
-                </button>
-              );
-            })}
-          </div>
-
+            {mode === id && <Check size={18} />}
+          </button>
+        ))}
+      </div>
+      <div className="q-heading">
+        <h2>关卡选择</h2>
+        <div>
+          <button onClick={onLibrary}>全部 {pool.length} 关</button>
           <button
-            className="wb-start-call"
-            onClick={onStart}
-            disabled={starting}
+            aria-label="上一页"
+            disabled={page === 0}
+            onClick={() => setPage(page - 1)}
           >
-            {starting ? <LoaderCircle className="spin" size={22} /> : <Phone size={22} fill="currentColor" />}
+            <ChevronLeft />
+          </button>
+          <button
+            aria-label="下一页"
+            disabled={(page + 1) * 4 >= pool.length}
+            onClick={() => setPage(page + 1)}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+      </div>
+      <div className="four">
+        {pool.slice(page * 4, page * 4 + 4).map((item, i) => (
+          <button
+            className="q-panel q-level"
+            key={item.id}
+            aria-pressed={!exam && item.id === scenario.id}
+            onClick={() => select(item)}
+          >
             <span>
-              <strong>{starting ? "正在准备顾客…" : "开始模拟外呼"}</strong>
-              <small>{scenario.customer_name} · {selectedVoice.label}</small>
-            </span>
-            <ArrowRight size={20} />
-          </button>
-          <div className="wb-headset-note">
-            <Volume2 size={14} />
-            建议戴耳机，环境声不会截断 AI 顾客回答
-          </div>
-        </aside>
-      </section>
-
-      <section className="wb-section">
-        <div className="wb-section-head">
-          <div>
-            <small>更多实战场景</small>
-            <h3>不同顾客、不同问题，不再只练一种情况</h3>
-          </div>
-          <button onClick={onLibrary}>
-            查看全部 {overview.scenarios.length} 个场景
-            <ChevronRight size={17} />
-          </button>
-        </div>
-        <div className="wb-preview-grid">
-          {overview.scenarios.slice(0, 4).map((item) => (
-            <button
-              key={item.id}
-              className={`wb-preview-card ${item.id === scenario.id ? "selected" : ""}`}
-              onClick={() => onSelectScenario(item.id)}
-            >
-              <span className={`wb-mini-avatar tone-${scenarioColor(item.id)}`}>
-                {item.customer_initial}
-              </span>
-              <div>
-                <small>{item.category} · {item.difficulty}</small>
-                <strong>{item.title}</strong>
-                <span>{item.customer_name} · {item.device}</span>
-              </div>
-              <ChevronRight size={17} />
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="wb-section wb-latest-section">
-        <div className="wb-section-head">
-          <div>
-            <small>最近训练</small>
-            <h3>继续复盘，比盲目多练更有效</h3>
-          </div>
-          <button onClick={onHistory}>
-            全部训练记录
-            <ChevronRight size={17} />
-          </button>
-        </div>
-        {latest ? (
-          <button
-            className="wb-latest-card"
-            onClick={() => void onOpenReport(latest.id)}
-          >
-            <span className="wb-latest-score">{latest.score ?? "…"}</span>
-            <span className="wb-latest-main">
-              <strong>{latest.scenario.title}</strong>
+              STAGE {String(page * 4 + i + 1).padStart(2, "0")}{" "}
               <small>
-                {latest.scenario.customer_name} · {formatDate(latest.ended_at || latest.created_at)} · {formatDuration(latest.duration_seconds)}
+                {completed.includes(item.id) ? "★ 已通关" : item.difficulty}
               </small>
             </span>
-            <span>{latest.grade || "分析中"}</span>
-            <ChevronRight size={18} />
+            <strong>{item.title}</strong>
+            <small>
+              {item.customer_name} ·{" "}
+              {item.has_post ? "小红书" + item.media_type : item.category}
+            </small>
           </button>
-        ) : (
-          <div className="wb-empty">
-            <BarChart3 size={23} />
-            <div>
-              <strong>还没有训练报告</strong>
-              <span>完成第一次模拟外呼后，个人成绩和复盘证据会出现在这里。</span>
-            </div>
-          </div>
-        )}
-      </section>
+        ))}
+      </div>
+      {recent && (
+        <button
+          className="q-panel last-round"
+          onClick={() => onOpenReport(recent.id)}
+        >
+          <History size={18} />
+          上次训练 · {recent.scenario.title}
+          <strong>{recent.grade}　复盘 ›</strong>
+        </button>
+      )}
     </main>
   );
 }
@@ -1427,7 +1636,7 @@ function LibraryView({
           <span>个顾客场景</span>
         </div>
         <p>
-          场景覆盖水渍、油污、清洁剂残留、施工粉尘、拖布烘干、基站异味和大理石腐蚀。后续增加顾客时继续放进同一个场景库。
+          选择「小红书图文」或「小红书视频」，在通话里向顾客索取已有资料。涉及用电风险时，请勿要求重新开机拍摄。
         </p>
       </section>
 
@@ -1477,7 +1686,9 @@ function LibraryView({
                   {item.customer_initial}
                 </span>
                 <div>
-                  <small>{item.customer_name} · {item.difficulty}</small>
+                  <small>
+                    {item.customer_name} · {item.difficulty}
+                  </small>
                   <h3>{item.title}</h3>
                   <span>{item.subtitle}</span>
                 </div>
@@ -1496,7 +1707,7 @@ function LibraryView({
               </div>
               <div className="wb-library-actions">
                 <button onClick={() => onChoose(item.id)}>
-                  {selectedScenarioId === item.id ? "已选中" : "查看详情"}
+                  {selectedScenarioId === item.id ? "已选中" : "选择关卡"}
                 </button>
                 <button
                   className="primary"
@@ -1538,6 +1749,9 @@ function HistoryView({
 }) {
   return (
     <main className="wb-page">
+      <p className="scope-note">
+        统计最近 500 条中的新版实战与挑战成绩。旧版满分 95，教学和专项单独保留。
+      </p>
       <section className="wb-history-stats">
         <article>
           <small>累计训练</small>
@@ -1584,7 +1798,7 @@ function HistoryView({
           <div className="wb-history-list">
             {items.map((item) => {
               const scenario = item.scenario || EMPTY_SCENARIO;
-              const ready = item.status === "completed" && item.score !== null;
+              const ready = item.status === "completed";
               return (
                 <button
                   key={item.id}
@@ -1592,23 +1806,42 @@ function HistoryView({
                   onClick={() => onOpen(item.id)}
                 >
                   <span className="wb-history-date">
-                    <strong>{formatDate(item.ended_at || item.created_at).split(" ")[0]}</strong>
-                    <small>{formatDate(item.ended_at || item.created_at).split(" ").slice(1).join(" ")}</small>
+                    <strong>
+                      {
+                        formatDate(item.ended_at || item.created_at).split(
+                          " ",
+                        )[0]
+                      }
+                    </strong>
+                    <small>
+                      {formatDate(item.ended_at || item.created_at)
+                        .split(" ")
+                        .slice(1)
+                        .join(" ")}
+                    </small>
                   </span>
                   <span className="wb-history-scenario">
-                    <i className={`wb-mini-avatar tone-${scenarioColor(scenario.id)}`}>
+                    <i
+                      className={`wb-mini-avatar tone-${scenarioColor(scenario.id)}`}
+                    >
                       {scenario.customer_initial}
                     </i>
                     <span>
                       <strong>{scenario.title}</strong>
-                      <small>{scenario.customer_name} · {scenario.subtitle}</small>
+                      <small>
+                        {modes.find((m) => m[0] === item.mode)?.[1]} ·{" "}
+                        {scenario.customer_name} · {scenario.subtitle}
+                      </small>
                     </span>
                   </span>
                   <span className="wb-history-duration">
                     {formatDuration(item.duration_seconds)}
                   </span>
                   <span className="wb-history-score">
-                    <strong>{item.score ?? "…"}</strong>
+                    <strong>
+                      {item.score ?? "—"}
+                      {item.maximum === 95 && item.score !== null ? "/95" : ""}
+                    </strong>
                     <small>{item.grade || "分析中"}</small>
                   </span>
                   <ChevronRight size={18} />
@@ -1685,6 +1918,9 @@ function AdminView({
 
   return (
     <main className="wb-page wb-admin-page">
+      <p className="scope-note">
+        团队统计最近 2000 条中的新版有效实战与挑战，不计入教学、专项和技术异常。
+      </p>
       <section className="wb-admin-stats">
         <article>
           <small>员工账号</small>
@@ -1789,9 +2025,7 @@ function AdminView({
               </div>
             ))}
           </div>
-          <p>
-            问题点来自每通报告的薄弱维度、遗漏动作、合规提醒和重大错误。
-          </p>
+          <p>问题点来自每通报告的薄弱维度、遗漏动作、合规提醒和重大错误。</p>
         </aside>
       </section>
 
@@ -1821,26 +2055,32 @@ function AdminView({
                   <i>{item.employee_name.slice(0, 1)}</i>
                   <b>
                     <strong>{item.employee_name}</strong>
-                    <small>{formatDate(item.ended_at || item.created_at)}</small>
+                    <small>
+                      {formatDate(item.ended_at || item.created_at)}
+                    </small>
                   </b>
                 </span>
                 <span className="wb-admin-session-scenario">
                   <strong>{item.scenario.title}</strong>
                   <small>
-                    {item.scenario.customer_name} · {formatDuration(item.duration_seconds)}
+                    {item.scenario.customer_name} ·{" "}
+                    {formatDuration(item.duration_seconds)}
                   </small>
                 </span>
                 <span className="wb-admin-session-issues">
                   {item.issues.length ? (
-                    item.issues.slice(0, 3).map((issue) => (
-                      <em key={issue}>{issue}</em>
-                    ))
+                    item.issues
+                      .slice(0, 3)
+                      .map((issue) => <em key={issue}>{issue}</em>)
                   ) : (
                     <em className="clear">未发现明显风险点</em>
                   )}
                 </span>
                 <span className="wb-admin-session-score">
-                  <strong>{item.score ?? "…"}</strong>
+                  <strong>
+                    {item.score ?? "—"}
+                    {item.maximum === 95 && item.score !== null ? "/95" : ""}
+                  </strong>
                   <small>{item.grade || "分析中"}</small>
                 </span>
                 <ChevronRight size={18} />
@@ -1928,11 +2168,19 @@ function ReportView({
   onAgain: () => void;
   onRetry: () => void;
 }) {
+  const maximum =
+    Object.values(report.dimensions).reduce((a, b) => a + b.max, 0) || 100;
   const scoreStyle = {
-    "--score": `${Math.max(0, Math.min(100, report.call_quality_score)) * 3.6}deg`,
+    "--score": `${Math.max(0, Math.min(100, (report.call_quality_score / maximum) * 100)) * 3.6}deg`,
   } as CSSProperties;
   return (
     <main className="report-page wb-report-page">
+      {report.rewrite && (
+        <div className="coach-tip">
+          <strong>教练示范 · 下一次可以这样说</strong>
+          <p>{report.rewrite}</p>
+        </div>
+      )}
       <div className="report-top">
         <button className="text-button" onClick={onHome}>
           <ArrowLeft size={18} />
@@ -1940,7 +2188,8 @@ function ReportView({
         </button>
         <span className="report-date">
           {employeeName ? `${employeeName} · ` : ""}
-          {scenario.customer_name} · {scenario.title} · {formatDuration(duration)}
+          {scenario.customer_name} · {scenario.title} ·{" "}
+          {formatDuration(duration)}
         </span>
       </div>
 
@@ -1954,170 +2203,184 @@ function ReportView({
         </div>
       )}
 
-      <section className="report-hero">
-        <div className="score-ring" style={scoreStyle}>
-          <div>
-            <strong>{report.call_quality_score}</strong>
-            <span>综合得分</span>
-          </div>
+      {report.unscored && (
+        <div className="coach-tip">
+          <b>本次未计入综合分</b> · {report.summary}
         </div>
-        <div className="report-hero-copy">
-          <span className="eyebrow">
-            <span>本次训练报告</span>
-            <i />
-            <span>{report.grade}</span>
-          </span>
-          <h1>
-            {report.call_quality_score >= 90
-              ? "这通电话，可以成为团队范本。"
-              : report.call_quality_score >= 75
-                ? "关键动作基本到位，再练一处就更稳。"
-                : report.call_quality_score >= 60
-                  ? "已经找到方向，再把关键问题问透。"
-                  : "先把诊断顺序走完整，下一次会很不一样。"}
-          </h1>
-          <p>{report.summary}</p>
-          <div className="report-tags">
-            {report.tags.map((tag) => (
-              <span key={tag}>{tag}</span>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="report-section">
-        <div className="report-section-head">
-          <div>
-            <span>能力拆解</span>
-            <h2>六个维度，看清这次表现</h2>
-          </div>
-          <p>评分只依据这通电话里真实说过的话。</p>
-        </div>
-        <div className="dimension-grid">
-          {Object.entries(report.dimensions).map(([key, value]) => {
-            const meta = DIMENSION_META[key] || { label: key, hint: "" };
-            const percentage = Math.round((value.score / value.max) * 100);
-            return (
-              <article className="dimension-card" key={key}>
-                <div className="dimension-head">
-                  <div>
-                    <strong>{meta.label}</strong>
-                    <small>{meta.hint}</small>
-                  </div>
-                  <span>
-                    <b>{value.score}</b> / {value.max}
-                  </span>
-                </div>
-                <div className="dimension-bar">
-                  <span style={{ width: `${percentage}%` }} />
-                </div>
-                <p>{value.reason}</p>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="report-two-column">
-        <article className="coach-card strengths-card">
-          <div className="coach-card-head">
-            <span>
-              <Sparkles size={19} />
-            </span>
-            <div>
-              <small>继续保持</small>
-              <h3>这通电话里的亮点</h3>
+      )}
+      {!report.unscored && !report.error && (
+        <>
+          <section className="report-hero">
+            <div className="score-ring" style={scoreStyle}>
+              <div>
+                <strong>{report.call_quality_score}</strong>
+                <span>满分 {maximum}</span>
+              </div>
             </div>
-          </div>
-          {report.strengths.length ? (
-            <ul>
-              {report.strengths.map((item) => (
-                <li key={item}>
-                  <Check size={16} />
-                  {item}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted-copy">完整问诊并给出验证后，这里会列出带证据的亮点。</p>
+            <div className="report-hero-copy">
+              <span className="eyebrow">
+                <span>本次训练报告</span>
+                <i />
+                <span>{report.grade}</span>
+              </span>
+              <h1>
+                {report.call_quality_score >= 90
+                  ? "这通电话，可以成为团队范本。"
+                  : report.call_quality_score >= 75
+                    ? "关键动作基本到位，再练一处就更稳。"
+                    : report.call_quality_score >= 60
+                      ? "已经找到方向，再把关键问题问透。"
+                      : "先把诊断顺序走完整，下一次会很不一样。"}
+              </h1>
+              <p>{report.summary}</p>
+              <div className="report-tags">
+                {report.tags.map((tag) => (
+                  <span key={tag}>{tag}</span>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="report-section">
+            <div className="report-section-head">
+              <div>
+                <span>能力拆解</span>
+                <h2>六个维度，看清这次表现</h2>
+              </div>
+              <p>评分只依据这通电话里真实说过的话。</p>
+            </div>
+            <div className="dimension-grid">
+              {Object.entries(report.dimensions).map(([key, value]) => {
+                const meta = DIMENSION_META[key] || { label: key, hint: "" };
+                const percentage = Math.round((value.score / value.max) * 100);
+                return (
+                  <article className="dimension-card" key={key}>
+                    <div className="dimension-head">
+                      <div>
+                        <strong>{meta.label}</strong>
+                        <small>{meta.hint}</small>
+                      </div>
+                      <span>
+                        <b>{value.score}</b> / {value.max}
+                      </span>
+                    </div>
+                    <div className="dimension-bar">
+                      <span style={{ width: `${percentage}%` }} />
+                    </div>
+                    <p>{value.reason}</p>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+      {!report.error && (
+        <>
+          <section className="report-two-column">
+            <article className="coach-card strengths-card">
+              <div className="coach-card-head">
+                <span>
+                  <Sparkles size={19} />
+                </span>
+                <div>
+                  <small>继续保持</small>
+                  <h3>这通电话里的亮点</h3>
+                </div>
+              </div>
+              {report.strengths.length ? (
+                <ul>
+                  {report.strengths.map((item) => (
+                    <li key={item}>
+                      <Check size={16} />
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted-copy">
+                  完整问诊并给出验证后，这里会列出带证据的亮点。
+                </p>
+              )}
+            </article>
+            <article className="coach-card improvement-card">
+              <div className="coach-card-head">
+                <span>
+                  <RotateCcw size={19} />
+                </span>
+                <div>
+                  <small>下次优先练</small>
+                  <h3>最值得改的三件事</h3>
+                </div>
+              </div>
+              <ol>
+                {report.next_practice.map((item, index) => (
+                  <li key={item}>
+                    <span>{index + 1}</span>
+                    <p>{item}</p>
+                  </li>
+                ))}
+              </ol>
+            </article>
+          </section>
+
+          {(report.missing_actions.length > 0 ||
+            report.violations.length > 0) && (
+            <section className="report-section">
+              <div className="report-section-head">
+                <div>
+                  <span>关键提醒</span>
+                  <h2>遗漏与风险</h2>
+                </div>
+              </div>
+              <div className="warning-grid">
+                {report.missing_actions.length > 0 && (
+                  <article>
+                    <h3>本次遗漏的动作</h3>
+                    {report.missing_actions.map((item) => (
+                      <p key={item}>
+                        <span />
+                        {item}
+                      </p>
+                    ))}
+                  </article>
+                )}
+                {report.violations.length > 0 && (
+                  <article className="violation">
+                    <h3>合规与高风险提醒</h3>
+                    {report.violations.map((item) => (
+                      <p key={item}>
+                        <span />
+                        {item}
+                      </p>
+                    ))}
+                  </article>
+                )}
+              </div>
+            </section>
           )}
-        </article>
-        <article className="coach-card improvement-card">
-          <div className="coach-card-head">
-            <span>
-              <RotateCcw size={19} />
-            </span>
-            <div>
-              <small>下次优先练</small>
-              <h3>最值得改的三件事</h3>
-            </div>
-          </div>
-          <ol>
-            {report.next_practice.map((item, index) => (
-              <li key={item}>
-                <span>{index + 1}</span>
-                <p>{item}</p>
-              </li>
-            ))}
-          </ol>
-        </article>
-      </section>
 
-      {(report.missing_actions.length > 0 || report.violations.length > 0) && (
-        <section className="report-section">
-          <div className="report-section-head">
-            <div>
-              <span>关键提醒</span>
-              <h2>遗漏与风险</h2>
-            </div>
-          </div>
-          <div className="warning-grid">
-            {report.missing_actions.length > 0 && (
-              <article>
-                <h3>本次遗漏的动作</h3>
-                {report.missing_actions.map((item) => (
-                  <p key={item}>
-                    <span />
-                    {item}
-                  </p>
+          {report.evidence.length > 0 && (
+            <section className="report-section evidence-section">
+              <div className="report-section-head">
+                <div>
+                  <span>原话证据</span>
+                  <h2>为什么这样评</h2>
+                </div>
+              </div>
+              <div className="evidence-list">
+                {report.evidence.map((item, index) => (
+                  <article key={`${item.quote}-${index}`}>
+                    <span>“</span>
+                    <blockquote>{item.quote}</blockquote>
+                    <p>{item.judgement}</p>
+                  </article>
                 ))}
-              </article>
-            )}
-            {report.violations.length > 0 && (
-              <article className="violation">
-                <h3>合规与高风险提醒</h3>
-                {report.violations.map((item) => (
-                  <p key={item}>
-                    <span />
-                    {item}
-                  </p>
-                ))}
-              </article>
-            )}
-          </div>
-        </section>
+              </div>
+            </section>
+          )}
+        </>
       )}
-
-      {report.evidence.length > 0 && (
-        <section className="report-section evidence-section">
-          <div className="report-section-head">
-            <div>
-              <span>原话证据</span>
-              <h2>为什么这样评</h2>
-            </div>
-          </div>
-          <div className="evidence-list">
-            {report.evidence.map((item, index) => (
-              <article key={`${item.quote}-${index}`}>
-                <span>“</span>
-                <blockquote>{item.quote}</blockquote>
-                <p>{item.judgement}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
       {turns.length > 0 && (
         <details className="transcript-details">
           <summary>
@@ -2125,16 +2388,12 @@ function ReportView({
               <MessageCircleMore size={18} />
               查看本次完整对话
             </span>
-            <small>{turns.length} 句 · 点击展开</small>
+            <small>
+              {turns.reduce((n, t) => n + sentences(t.text).length, 0)} 句 ·
+              点击展开
+            </small>
           </summary>
-          <div>
-            {turns.map((turn) => (
-              <p key={turn.id} className={turn.role}>
-                <strong>{turn.role === "employee" ? "工程师" : scenario.customer_name}</strong>
-                {turn.text}
-              </p>
-            ))}
-          </div>
+          <CallLog lines={turns} name={scenario.customer_name} />
         </details>
       )}
 
@@ -2149,5 +2408,110 @@ function ReportView({
         </button>
       </div>
     </main>
+  );
+}
+
+function Review({ id }: { id: string }) {
+  const [message, setMessage] = useState("");
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        try {
+          await api("/api/admin/review/" + id, {
+            method: "POST",
+            body: JSON.stringify({ note: new FormData(form).get("note") }),
+          });
+          form.reset();
+          setMessage("复核意见已保存");
+        } catch {
+          setMessage("保存失败，请重试");
+        }
+      }}
+    >
+      <input
+        name="note"
+        maxLength={500}
+        required
+        placeholder="填写复核意见，员工可见"
+      />
+      <button>保存复核</button>
+      {message}
+    </form>
+  );
+}
+function Manager({ data, pool }: { data: AdminOverview; pool: Scenario[] }) {
+  const [tasks, setTasks] = useState(data.tasks);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="wb-page manager">
+      <section className="q-panel">
+        <h3>每日 60 练 · 主管派发</h3>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              const result = await api<{ tasks: Task[] }>("/api/admin/tasks", {
+                method: "POST",
+                body: JSON.stringify(
+                  Object.fromEntries(new FormData(e.currentTarget)),
+                ),
+              });
+              setTasks(result.tasks);
+              setMessage("补训已派发");
+            } catch (err) {
+              setMessage(err instanceof Error ? err.message : "派发失败");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <select required aria-label="员工及今日进度" name="employee_id">
+            {data.employees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.display_name} · 今日 {e.daily}/60
+              </option>
+            ))}
+          </select>
+          <select required name="scenario_id" aria-label="场景">
+            {pool.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            name="target"
+            aria-label="次数"
+            required
+            min={1}
+            max={60}
+            defaultValue={1}
+          />
+          <input type="date" name="due" required aria-label="截止日期" />
+          <button disabled={busy || !data.employees.length}>派发补训</button>
+          <span role="status">{message}</span>
+        </form>
+        {tasks.length > 0 && (
+          <details>
+            <summary>任务进度 · {tasks.length} 条</summary>
+            {tasks.map((t) => (
+              <p key={t.id}>
+                {
+                  data.employees.find((e) => e.id === t.employee_id)
+                    ?.display_name
+                }{" "}
+                · {pool.find((sc) => sc.id === t.scenario_id)?.title} · {t.due}{" "}
+                截止 · 已练 {t.done}/{t.target} 次
+              </p>
+            ))}
+          </details>
+        )}
+      </section>
+    </div>
   );
 }

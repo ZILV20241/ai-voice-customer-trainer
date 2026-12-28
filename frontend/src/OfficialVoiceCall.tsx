@@ -1,13 +1,9 @@
+import CallLog, { type Line } from "./CallLog";
 import {
   BotAudioControl,
   Button,
   ControlBar,
   ControlBarDivider,
-  Conversation,
-  Panel,
-  PanelContent,
-  PanelHeader,
-  PanelTitle,
   PipecatAppBase,
   TranscriptOverlay,
   UserAudioControl,
@@ -26,6 +22,9 @@ type VoiceProfile = {
 };
 
 type Props = {
+  turns?: Line[];
+  ask?: () => Promise<void>;
+  tip?: string;
   sessionId: string;
   customerName: string;
   scenarioTitle?: string;
@@ -47,6 +46,9 @@ const PUBLIC_ICE_SERVERS: RTCIceServer[] = [
 
 function ConnectedCall({
   customerName,
+  turns,
+  ask,
+  tip,
   scenarioTitle,
   voice,
   elapsed,
@@ -85,7 +87,9 @@ function ConnectedCall({
         </div>
         <div className="vc-header-meta">
           <span className="vc-scenario-chip">{scenarioTitle}</span>
-          <span className={`vc-status ${connection.isConnected ? "online" : ""}`}>
+          <span
+            className={`vc-status ${connection.isConnected ? "online" : ""}`}
+          >
             <Radio size={13} />
             {connection.isConnected ? "通话中" : "正在接通"}
           </span>
@@ -112,8 +116,8 @@ function ConnectedCall({
             <span className="vc-wave-halo" />
             <VoiceVisualizer
               participantType="bot"
-              barColor="#161616"
-              peakLineColor="#ea0029"
+              barColor="#7564ff"
+              peakLineColor="#1ee7ce"
               backgroundColor="transparent"
               barCount={44}
               barWidth={5}
@@ -142,21 +146,10 @@ function ConnectedCall({
           </div>
         </section>
 
-        <Panel className="vc-transcript">
-          <PanelHeader>
-            <PanelTitle>实时对话</PanelTitle>
-            <span>仅本次训练可见</span>
-          </PanelHeader>
-          <PanelContent>
-            <Conversation
-              assistantLabel={`${customerName} · AI 顾客`}
-              clientLabel="你 · 售后工程师"
-              systemLabel="训练系统"
-              textRenderMode="captions"
-              noTextInput
-            />
-          </PanelContent>
-        </Panel>
+        <div className="vc-transcript">
+          {tip && <div className="coach-tip">{tip}</div>}
+          <CallLog lines={turns || []} name={customerName} ask={ask} live />
+        </div>
       </div>
 
       <ControlBar className="vc-controls">
@@ -182,6 +175,9 @@ function ConnectedCall({
 }
 
 export default function OfficialVoiceCall({
+  turns,
+  ask,
+  tip,
   sessionId,
   customerName,
   scenarioTitle = "AI 顾客模拟外呼",
@@ -248,6 +244,9 @@ export default function OfficialVoiceCall({
           client ? (
             <ConnectedCall
               customerName={customerName}
+              turns={turns}
+              ask={ask}
+              tip={tip}
               scenarioTitle={scenarioTitle}
               voice={voice}
               elapsed={elapsed}

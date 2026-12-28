@@ -37,3 +37,6 @@ venv/
 # Local debug artifacts
 *.tmp
 *.bak
+
+# Local single-file demo
+/Practice-60.html
