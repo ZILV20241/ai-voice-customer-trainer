@@ -1,0 +1,39 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+secrets/
+
+# User data and recordings
+data/
+certs/
+screenshots/
+samples/
+*.db
+*.sqlite
+*.sqlite3
+*.wav
+*.mp3
+
+# Generated and dependency directories
+frontend/node_modules/
+frontend/dist/
+**/__pycache__/
+*.pyc
+*.pyo
+*.tsbuildinfo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Logs and editor files
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# Local debug artifacts
+*.tmp
+*.bak

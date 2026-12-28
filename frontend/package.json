@@ -1,0 +1,36 @@
+{
+  "name": "stone-after-sales-trainer",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@daily-co/daily-js": "^0.96.0",
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@pipecat-ai/client-js": "^1.20.0",
+    "@pipecat-ai/client-react": "^1.13.0",
+    "@pipecat-ai/daily-transport": "^1.9.0",
+    "@pipecat-ai/livekit-transport": "^1.2.1",
+    "@pipecat-ai/moq-transport": "^0.1.1",
+    "@pipecat-ai/small-webrtc-transport": "^1.9.0",
+    "@pipecat-ai/voice-ui-kit": "^0.14.2",
+    "@pipecat-ai/websocket-transport": "^1.9.1",
+    "@radix-ui/themes": "^3.3.0",
+    "@svta/cml-utils": "^1.9.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.7.2",
+    "vite": "^6.0.5"
+  }
+}

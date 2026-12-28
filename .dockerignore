@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+secrets
+data
+certs
+screenshots
+samples
+frontend/node_modules
+frontend/dist
+**/__pycache__
+**/*.pyc
+*.log

@@ -1,0 +1,67 @@
+name: ai-voice-trainer
+
+services:
+  trainer:
+    image: localhost/ai-voice-trainer:2.0.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command:
+      - python
+      - -m
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "3020"
+      - --log-level
+      - warning
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      TRAINER_DATA_DIR: /app/data
+      SPEECH_BASE_URL: http://127.0.0.1:8000/v1
+      TTS_MODEL: ${TTS_MODEL:-qwen3-tts-flash}
+      STT_MODEL: ${STT_MODEL:-qwen3-asr-flash}
+      PUBLIC_URL: https://${PUBLIC_HOST:-localhost}
+      TZ: Asia/Shanghai
+    volumes:
+      - trainer_data:/app/data
+    depends_on:
+      - speech
+
+  speech:
+    image: localhost/ai-voice-trainer:2.0.0
+    network_mode: host
+    command:
+      - python
+      - -m
+      - uvicorn
+      - speech_server:app
+      - --app-dir
+      - /app/backend
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HF_ENDPOINT: https://hf-mirror.com
+      HF_HUB_DISABLE_XET: "1"
+      HF_HOME: /models
+      MODEL_DIR: /models
+      STT_PROVIDER: ${STT_PROVIDER:-cloud}
+      STT_MODEL: ${STT_MODEL:-qwen3-asr-flash}
+      COMPUTE_TYPE: int8
+      TZ: Asia/Shanghai
+    volumes:
+      - speech_cache:/models
+
+volumes:
+  trainer_data:
+  speech_cache:
