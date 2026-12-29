@@ -112,7 +112,11 @@ class Quest(unittest.TestCase):
         sources=json.loads((Path(__file__).parents[1]/'app/public_posts.json').read_text())
         self.assertEqual(set(sources), {key for key in SCENARIOS if key.startswith('field-')})
         self.assertEqual(len(set(sources.values())),60)
-        self.assertTrue(all(valid_url(link) and '?' not in link for link in sources.values()))
+        self.assertTrue(all(
+            valid_url(link)
+            and link.startswith('https://www.xiaohongshu.com/search_result?keyword=')
+            for link in sources.values()
+        ))
 
     def test_case_bank(self):
         cases = [s for k,s in SCENARIOS.items() if k.startswith("field-")]
