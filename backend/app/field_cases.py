@@ -3,7 +3,7 @@ import json
 import os
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 # Stable key, display name, medium, difficulty, device, symptom, opening, gated fact, rubric.
 CASES = [
@@ -125,7 +125,12 @@ def valid_url(value):
     if not isinstance(value, str) or not value.startswith("https://www.xiaohongshu.com/"):
         return False
     url = urlsplit(value)
-    return bool(re.fullmatch(r"/(?:discovery/item|explore)/[0-9a-f]{24}", url.path))
+    if re.fullmatch(r"/(?:discovery/item|explore)/[0-9a-f]{24}", url.path):
+        return True
+    if url.path.rstrip("/") != "/search_result":
+        return False
+    keyword = parse_qs(url.query).get("keyword", [""])[0].strip()
+    return 0 < len(keyword) <= 80
 
 
 def load_sources():
