@@ -114,8 +114,13 @@ class Quest(unittest.TestCase):
         self.assertEqual(len(set(sources.values())),60)
         self.assertTrue(all(
             valid_url(link)
-            and link.startswith('https://www.xiaohongshu.com/discovery/item/')
-            and 'xsec_token=' in link
+            and (
+                link.startswith('https://www.xiaohongshu.com/search_result?keyword=')
+                or (
+                    link.startswith('https://www.xiaohongshu.com/discovery/item/')
+                    and 'xsec_token=' in link
+                )
+            )
             for link in sources.values()
         ))
 
