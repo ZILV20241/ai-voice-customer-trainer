@@ -19,7 +19,10 @@ export function sentences(text: string) {
 }
 
 function Material({ post }: { post: Post }) {
+  const isSearch =
+    /^https:\/\/www\.xiaohongshu\.com\/search_result\/?\?/.test(post.url);
   if (
+    !isSearch &&
     !/^https:\/\/www\.xiaohongshu\.com\/(discovery\/item|explore)\/[a-f0-9]{24}(\?|$)/.test(
       post.url,
     )
@@ -28,8 +31,8 @@ function Material({ post }: { post: Post }) {
   return (
     <article className="post-card">
       <b>
-        {post.kind === "视频" ? <Film size={17} /> : <Image size={17} />} 小红书
-        · {post.kind}
+        {post.kind === "视频" ? <Film size={17} /> : <Image size={17} />}{" "}
+        小红书相关参考 · {post.kind}
       </b>
       <strong>{post.title}</strong>
       <p>{post.summary}</p>
@@ -39,9 +42,14 @@ function Material({ post }: { post: Post }) {
         referrerPolicy="no-referrer"
         href={post.url}
       >
-        打开小红书原帖 <ExternalLink size={15} />
+        {isSearch ? "在小红书搜索相关内容" : "打开小红书原帖"}{" "}
+        <ExternalLink size={15} />
       </a>
-      <small>系统内摘要可直接用于问诊；打开原帖后如出现扫码，请按小红书提示登录。</small>
+      <small>
+        {isSearch
+          ? "将打开真实搜索结果；如提示扫码登录，请按小红书页面提示完成。"
+          : "系统内摘要可直接用于问诊；打开原帖后如出现扫码，请按小红书提示登录。"}
+      </small>
     </article>
   );
 }
