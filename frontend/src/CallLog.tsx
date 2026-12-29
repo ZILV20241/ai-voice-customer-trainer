@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Film, Image, Send } from "lucide-react";
+import { Film, Image, Send } from "lucide-react";
 
 type Post = { kind: string; title: string; url: string; summary: string };
 export type Line = {
@@ -33,15 +33,11 @@ function Material({ post }: { post: Post }) {
       </b>
       <strong>{post.title}</strong>
       <p>{post.summary}</p>
-      <a
-        target="_blank"
-        rel="noopener noreferrer"
-        referrerPolicy="no-referrer"
-        href={post.url}
-      >
-        查看原帖 <ExternalLink size={15} />
-      </a>
-      <small>新窗口打开。若需登录，可请顾客口述现象。</small>
+      <div className="post-inline-note">
+        <Image size={15} />
+        资料已在系统内展示 · 无需扫码登录
+      </div>
+      <small>请根据上面的现象摘要继续问诊，不需要打开第三方平台。</small>
     </article>
   );
 }
