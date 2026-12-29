@@ -291,6 +291,61 @@ function api<T>(path: string, options?: RequestInit): Promise<T> {
   });
 }
 
+async function ensureMicrophonePermission() {
+  if (!window.isSecureContext) {
+    throw new Error(
+      "当前页面不是安全的 HTTPS 连接，浏览器不会开放麦克风。请重新打开 https://train.bpo-handna.xyz/。",
+    );
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error(
+      "当前浏览器不支持麦克风采集。请使用新版 Edge 或 Chrome，不要在微信、飞书内置浏览器中打开。",
+    );
+  }
+
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+  } catch (reason) {
+    const name = reason instanceof DOMException ? reason.name : "";
+    if (
+      name === "NotAllowedError" ||
+      name === "PermissionDeniedError" ||
+      name === "SecurityError"
+    ) {
+      throw new Error(
+        "麦克风权限未开启。请点击浏览器地址栏左侧的锁图标 → 网站设置 → 麦克风 → 允许，然后刷新页面重试。",
+      );
+    }
+    if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+      throw new Error(
+        "没有检测到麦克风。请确认耳麦已经插好，并在系统声音设置中启用。",
+      );
+    }
+    if (name === "NotReadableError" || name === "TrackStartError") {
+      throw new Error(
+        "麦克风正被微信、腾讯会议或其他软件占用。请关闭占用麦克风的程序后重试。",
+      );
+    }
+    throw new Error(
+      "无法启动麦克风。请检查耳麦连接和浏览器麦克风权限后重试。",
+    );
+  }
+
+  if (!stream.getAudioTracks().length) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error("浏览器没有返回可用的麦克风音轨，请检查耳麦设置。");
+  }
+  stream.getTracks().forEach((track) => track.stop());
+}
+
 function formatDuration(totalSeconds: number) {
   const safe = Math.max(0, totalSeconds);
   const minutes = Math.floor(safe / 60)
@@ -615,6 +670,9 @@ export default function WorkbenchApp() {
     const voice =
       overview.voices.find((item) => item.id === voiceId) || selectedVoice;
     try {
+      // 必须在员工点击开始时、仍处于用户手势内主动申请权限。
+      // Pipecat 挂载后的设备初始化会吞掉权限错误，容易表现为一直转圈。
+      await ensureMicrophonePermission();
       const created = await api<Session>("/api/sessions", {
         method: "POST",
         body: JSON.stringify({
