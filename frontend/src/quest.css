@@ -820,19 +820,6 @@ button.q-panel:hover,
   padding: 7px 14px;
   margin: 10px 0;
 }
-.post-card .post-inline-note {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  margin-top: 10px;
-  padding: 7px 12px;
-  border-radius: 9px;
-  background: #e8fbf6;
-  color: #176b60;
-  font-size: 13px;
-  font-weight: 700;
-}
 @media (max-width: 1170px) {
   .q-mode {
     padding: 15px 11px;
